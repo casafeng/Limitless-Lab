@@ -1,0 +1,328 @@
+openapi: 3.1.0
+info:
+  title: ReportLab API
+  version: 0.1.0
+  description: API for aggregating, summarizing, and sharing business reports from leading consulting firms
+servers:
+  - url: http://localhost:5173/api
+    description: Development server
+paths:
+  /healthz:
+    get:
+      summary: Liveness & DB connectivity check
+      operationId: healthCheck
+      tags:
+        - Health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "ok"
+                  database:
+                    type: string
+                    example: "connected"
+                  timestamp:
+                    type: string
+                    format: date-time
+        '503':
+          description: Service unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "error"
+                  error:
+                    type: string
+
+  /reports:
+    get:
+      summary: List reports with optional filtering and pagination
+      operationId: listReports
+      tags:
+        - Reports
+      parameters:
+        - in: query
+          name: source
+          schema:
+            type: string
+            enum: ["McKinsey", "BCG", "Bain", "Vogue Business"]
+          description: Filter by consulting firm source
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: Search query for title, tldr, or tags
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+          description: Maximum number of reports to return
+        - in: query
+          name: offset
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+          description: Number of reports to skip for pagination
+      responses:
+        '200':
+          description: A paginated list of reports
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, items]
+                properties:
+                  total:
+                    type: integer
+                    description: Total number of reports matching the criteria
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Report'
+              examples:
+                sample_response:
+                  value:
+                    total: 42
+                    items:
+                      - id: 1
+                        title: "Digital Transformation in Consulting"
+                        source: "Bain & Company"
+                        tldr: "Consulting firms are pivoting to implementation-led engagements."
+                        takeaways: ["75% of engagements now include technology implementation", "Outcome-based pricing surged 40% in 2024"]
+                        keyQuotes: ["The days of delivering a PowerPoint and walking away are over."]
+                        tags: ["Consulting", "Digital", "AI"]
+                        contentHash: "b9f2e8"
+
+  /reports/{id}:
+    get:
+      summary: Get a single report by ID
+      operationId: getReport
+      tags:
+        - Reports
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          description: Unique report ID
+      responses:
+        '200':
+          description: Report details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+              examples:
+                sample_report:
+                  value:
+                    id: 1
+                    title: "Digital Transformation in Consulting"
+                    source: "Bain & Company"
+                    tldr: "Consulting firms are pivoting to implementation-led engagements."
+                    takeaways: ["75% of engagements now include technology implementation"]
+                    keyQuotes: ["The days of delivering a PowerPoint and walking away are over."]
+                    tags: ["Consulting", "Digital", "AI"]
+                    contentHash: "b9f2e8"
+        '404':
+          description: Report not found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Report not found"
+
+  /ingest-report:
+    post:
+      summary: Ingest a new report (hash-based deduplication)
+      operationId: ingestReport
+      tags:
+        - Ingestion
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+            examples:
+              sample_ingest:
+                value:
+                  title: "GenAI & Consulting 2025"
+                  source: "McKinsey & Company"
+                  tldr: "GenAI moving to delivery stage."
+                  takeaways: ["75% of engagements include tech implementation"]
+                  keyQuotes: ["Delivery over decks is the new paradigm"]
+                  tags: ["AI", "Consulting"]
+                  contentHash: "fdc201"
+      responses:
+        '201':
+          description: Report created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  status:
+                    type: string
+                    example: "created"
+        '200':
+          description: Report already exists (deduplicated)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  status:
+                    type: string
+                    example: "deduplicated"
+        '400':
+          description: Invalid request payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                  details:
+                    type: array
+                    items:
+                      type: string
+        '401':
+          description: Unauthorized - invalid or missing signature
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "Unauthorized"
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: HMAC signature for request authentication
+
+  schemas:
+    Report:
+      type: object
+      required: [id, title, source, tldr, takeaways, tags, contentHash]
+      properties:
+        id:
+          type: integer
+          description: Unique report identifier
+        title:
+          type: string
+          description: Report title
+          minLength: 1
+          maxLength: 500
+        source:
+          type: string
+          enum: ["McKinsey", "BCG", "Bain", "Vogue Business"]
+          description: Source consulting firm
+        tldr:
+          type: string
+          description: Too Long Didn't Read summary
+          minLength: 1
+          maxLength: 1000
+        takeaways:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Key takeaways from the report
+          minItems: 1
+        keyQuotes:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Notable quotes from the report
+          default: []
+        tags:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Categorization tags
+          minItems: 1
+        contentHash:
+          type: string
+          pattern: "^[a-f0-9]+$"
+          description: Hash of the report content for deduplication
+          minLength: 6
+          maxLength: 64
+
+    IngestRequest:
+      type: object
+      required: [title, source, tldr, takeaways, tags, contentHash]
+      properties:
+        title:
+          type: string
+          description: Report title
+          minLength: 1
+          maxLength: 500
+        source:
+          type: string
+          enum: ["McKinsey", "BCG", "Bain", "Vogue Business"]
+          description: Source consulting firm
+        tldr:
+          type: string
+          description: Too Long Didn't Read summary
+          minLength: 1
+          maxLength: 1000
+        takeaways:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Key takeaways from the report
+          minItems: 1
+        keyQuotes:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Notable quotes from the report
+          default: []
+        tags:
+          type: array
+          items:
+            type: string
+            minLength: 1
+          description: Categorization tags
+          minItems: 1
+        contentHash:
+          type: string
+          pattern: "^[a-f0-9]+$"
+          description: Hash of the report content for deduplication
+          minLength: 6
+          maxLength: 64
+
